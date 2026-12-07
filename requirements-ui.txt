@@ -1,0 +1,17 @@
+# Streamlit UI dependencies — DELIBERATELY SEPARATE from requirements.txt.
+#
+# The pipeline is standard-library only, because the 6am scheduled job should
+# have as little as possible that can break. The UI is a different process with
+# a different risk profile: if it fails, nobody is woken up and no data is
+# lost.
+#
+#     pip install -r requirements-ui.txt
+#     streamlit run app.py
+#
+# NOTE: Streamlit has NO AUTHENTICATION. It binds to localhost by default,
+# which is correct. Exposing it with --server.address 0.0.0.0 puts an
+# unauthenticated read/write view of the database on the network -- acceptable
+# on a trusted LAN for one reviewer, not otherwise. If it needs to leave the
+# LAN, that is the point at which FastAPI with real auth becomes the right
+# answer instead.
+streamlit>=1.40

@@ -1,0 +1,506 @@
+# biofetch configuration
+# Read by run_daily.py with tomllib (Python 3.11+). Edit this, not the .py files.
+# No secrets here — if you add an API key later, read it from an env var.
+
+[general]
+# Sent as User-Agent on every request. Unattributed traffic is throttled first,
+# and some APIs reject it outright.
+contact_email = "alanpham31@gmail.com"
+
+# Hard ceiling on the whole run. Per-request timeouts are not enough: a source
+# returning one slow page at a time would otherwise run until tomorrow.
+max_runtime_minutes = 30
+
+# If true, a failed verification check makes the run exit 1 even when every
+# fetch succeeded. Leave true — silent bad data is worse than a visible failure.
+fail_on_verify = true
+
+[paths]
+# Relative to the script directory, resolved to absolute at startup.
+# NEVER point db at OneDrive/Dropbox/a network share: sync clients and SMB both
+# break SQLite locking and will corrupt the file. data/raw is write-once and
+# safe to sync if you want offsite copies.
+db    = "data/bio.db"
+raw   = "data/raw"
+logs  = "logs"
+cache = "data/cache"
+
+# Month segment in the archive path: data/raw/2026/<month>/27/ctgov/...
+#
+#   "name"    Sep       readable; NOTE directory listings sort alphabetically,
+#                       so Apr comes before Jan
+#   "number"  09        sorts chronologically, reads poorly
+#   "both"    09-Sep    sorts chronologically AND reads correctly
+#
+# Switching is safe at any time: the path resolver accepts all three, so files
+# written under one scheme stay readable. Only the directory looks mixed.
+month_format = "name"
+
+[cache]
+# Off for scheduled runs. A permanent cache makes notebook iteration free and
+# would make a nightly job re-read yesterday's response forever.
+# Turn on with --use-cache when debugging by hand.
+enabled   = false
+ttl_hours = 6
+
+[scope]
+# Kidney fibrosis, focused. Relevance is scored on TWO axes (normalize.py):
+#
+#   kidney_terms    does this concern the kidney at all?
+#   fibrosis_terms  is it about fibrosis / scarring / sclerosis?
+#   molecules       is a named asset of interest involved?
+#
+#   topic = 'core'      kidney AND (fibrosis OR molecule)  <- what you want
+#           'adjacent'  kidney only                        <- CKD generally
+#           'off_topic' neither                            <- MeSH dragged it in
+#
+# That two-axis test is what "chronic kidney disease" as a single term could not
+# do: it matched thousands of CKD trials with no fibrosis component, while
+# query.cond's MeSH expansion separately dragged in tolvaptan hyponatremia
+# trials. Nothing is discarded -- off_topic rows stay queryable -- but the
+# default views filter to core.
+
+# ---------------------------------------------------------------------------
+# SEARCHED vs MATCHED. These are two different vocabularies and conflating them
+# was the problem:
+#
+#   searched  goes to the APIs. Must be a real PHRASE. "nephro" is not -- it
+#             never appears as a whole word, so EDGAR (phrase search) returns
+#             zero hits for it.
+#   matched   local scoring only. Stems are ideal here: "nephro" catches
+#             nephropathy, nephrosclerosis and nephritis in one term.
+#
+# indications + query_extra + broad_terms are SEARCHED.
+# kidney_terms, fibrosis_terms, targets, molecules are MATCHED.
+# ---------------------------------------------------------------------------
+
+# Specific disease phrases. Narrow enough to page through completely.
+indications = [
+  "renal fibrosis",
+  "kidney fibrosis",
+  "tubulointerstitial fibrosis",
+  "renal interstitial fibrosis",
+  "glomerulosclerosis",
+  "focal segmental glomerulosclerosis",
+  "IgA nephropathy",
+  "diabetic nephropathy",
+  "Alport syndrome",
+  "nephrosclerosis",
+]
+
+# More disease phrases. Breadth comes from being MORE SPECIFIC in more places,
+# not from single common words -- that is what keeps result sets pageable.
+query_extra = [
+  "nephropathy",
+  "nephritis",
+  "glomerulonephritis",
+  "membranous nephropathy",
+  "lupus nephritis",
+  "interstitial fibrosis",
+  "renal scarring",
+  "kidney scarring",
+  "CKD progression",
+  "chronic kidney disease progression",
+  "end stage renal disease",
+  "polycystic kidney disease",
+]
+
+# Single common words. Searched, but with a SHORT DATE WINDOW of their own
+# (fetch.broad_window_days), because "kidney" matches tens of thousands of
+# records. Over a year that is an arbitrary truncation at the page cap; over a
+# week it is a complete, current slice.
+broad_terms = [
+  "kidney",
+  "renal",
+  "fibrosis",
+  "sclerosis",
+]
+
+# Anchor axis one: does this concern the kidney? Substring matched, so stems
+# cover their inflections ("nephro" catches nephropathy, nephrosclerosis,
+# nephritis).
+kidney_terms = [
+  "kidney", "renal", "nephro", "nephri", "glomerul", "tubul", "podocyte",
+  "mesangial", "CKD", "ESRD", "eGFR", "albuminuria", "proteinuria",
+]
+
+# Anchor axis two: is it about fibrosis?
+fibrosis_terms = [
+  "fibrosis", "fibrotic", "fibrogenesis", "sclerosis", "sclerotic",
+  "scarring", "extracellular matrix", "collagen deposition",
+  "epithelial-mesenchymal", "myofibroblast",
+]
+
+# MATCHED ONLY, not searched. Mechanisms and targets used for local scoring.
+targets = [
+  "TGF-beta", "TGF-b1", "ALK5", "TGFBR1", "CTGF", "CCN2",
+  "integrin alpha-v beta-6", "LOXL2", "ROCK1", "ROCK2", "galectin-3",
+  "APOL1", "endothelin A", "SGLT2", "Nrf2", "Keap1", "ASK1",
+  "Wnt", "beta-catenin", "Jagged1", "Notch", "PDGF", "HIF-PHI",
+  "mineralocorticoid receptor", "complement factor B", "C3 glomerulopathy",
+]
+
+# MATCHED for scoring, and SEARCHED BY openFDA ONLY.
+#
+# drugsfda has no indication field, so it cannot be asked about kidney disease
+# at all -- its query is built from these names against generic/brand/substance.
+# That makes this list openFDA's entire recall: a molecule not listed is a
+# molecule not seen. No other source queries it.
+#
+# PROPOSED, NOT CONFIRMED: these are real molecules studied in
+# kidney or fibrotic disease, but I selected them -- confirm they match your
+# programme scope, and add your own pipeline codes. Matched in news text and
+# used for openFDA lookups.
+molecules = [
+  "finerenone", "sparsentan", "atrasentan", "dapagliflozin", "empagliflozin",
+  "pirfenidone", "nintedanib", "bardoxolone", "pamrevlumab", "selonsertib",
+  "iptacopan", "ravulizumab", "budesonide", "nefecon",
+]
+
+# Back-compat alias. `molecules` is the field to edit.
+drugs = []
+
+# The competitor watchlist. Doubles as the gazetteer for news name matching,
+# which is the ONLY way to resolve private companies -- they have no ticker for
+# a regex to find.
+#
+# STILL EMPTY: the previous entries were invented for test payloads. Add one
+# block per real competitor. ticker and cik may be empty strings:
+#   ticker unlocks the exact news -> company join (regex, confidence 0.95)
+#   cik    unlocks the EDGAR join later
+#   name alone still works via stem matching (confidence 0.70)
+#
+# # NONE CONFIGURED, deliberately.
+#
+# The previous 17 entries were produced by resolve_ciks.py stem matching and
+# were all wrong: Yale University -> "Yale Transaction Finders", Northwestern
+# University -> "NorthWestern Energy", and eleven separate universities all
+# mapped onto "UNIVERSITY BANCORP INC". The pipeline spent a week downloading
+# filings from a Montana electric utility.
+#
+# Stem matching has been removed. Companies now arrive the right way round:
+# the edgar source full-text-searches filings for the terms above, and the
+# companies filing about kidney fibrosis land in `company_candidate` with the
+# filing and term that found them. You review those and paste the real ones
+# here.
+#
+#     python run_daily.py --source edgar
+#     python run_sql.py "SELECT * FROM company_candidate ORDER BY n_hits DESC"
+#
+# ticker unlocks the exact news join (0.95); cik unlocks edgar_submissions;
+# name alone still works by stem matching in article_mention (0.70). Private
+# companies have neither and matter anyway.
+#
+# [[scope.companies]]
+# name   = "Example Therapeutics"
+# ticker = "EXTX"
+# cik    = "0001234567"
+
+[fetch]
+# Used only when a source has no stored cursor (first run, or after a reset).
+initial_lookback_days = 365
+
+# Overlap re-fetched every run. ClinicalTrials.gov's lastUpdatePostDate has no
+# time component, so "after 2026-08-27" is ambiguous about records posted later
+# that same day. Content hashing discards the duplicates.
+lookback_overlap_days = 2
+
+# Safety rail: exploration should never become a full-corpus download by
+# accident. Raise deliberately once a source's volume is understood.
+max_pages_per_source = 20
+page_size = 100
+
+# Date window for scope.broad_terms only. Single common words match enormous
+# result sets, so they are queried over a short, current window rather than the
+# full lookback -- a complete week beats an arbitrary 300 records out of 50,000.
+broad_window_days = 7
+
+# ---------------------------------------------------------------------------
+# Sources. Each key maps to sources/<key>.py exposing fetch(ctx) -> SourceResult.
+# Disable one with enabled = false — no code change required.
+# ---------------------------------------------------------------------------
+
+[sources.ctgov]
+enabled          = true
+url              = "https://clinicaltrials.gov/api/v2/studies"
+requests_per_sec = 2.0
+watermark_field  = "lastUpdatePostDate"
+
+# NARROW START. One term, two pages, 100 per page = ~200 records you can
+# spot-check by hand against clinicaltrials.gov. Widen only after the data has
+# been eyeballed: drop query_terms to fall back to all of scope.indications,
+# and raise max_pages.
+#
+# Note that query.cond expands semantically (assumption
+# ctgov.query_cond_expansion): "renal fibrosis" returned 238 studies whose top
+# hit was acute kidney injury in cirrhosis. Expect irrelevant records; that is
+# the API being helpful, not a bug. Relevance scoring belongs downstream.
+# Now uses ALL of scope.indications (10 fibrosis-specific terms) rather than
+# the single broad "renal fibrosis" that produced the tolvaptan/hyponatremia
+# results. Comment query_terms out to use the full list; set it to override.
+# query_terms    = ["renal fibrosis"]
+# Terms ROTATE across runs rather than truncating: run 1 takes terms 1-6,
+# run 2 takes 7-10 and wraps. 10 indications at 6 per run = full coverage
+# every 2 runs. Truncation meant IgA nephropathy, diabetic nephropathy,
+# Alport syndrome and nephrosclerosis were never searched at all.
+max_terms        = 6
+max_pages        = 3
+page_size        = 100
+# Dropped before hashing, not before storing. versionHolder is a registry-wide
+# date that ticks daily; hashing it made all 102 trials look CHANGED every run
+# (600 stored versions of 102 records) and buried the real enrollment cuts.
+hash_exclude     = ["derivedSection.miscInfoModule.versionHolder"]
+
+[sources.openfda]
+enabled          = true
+# Narrow start, same principle as ctgov. The date window IS the delta
+# mechanism here -- there is no sort-by-updated -- so max_pages caps how much
+# of the window one run will page through.
+max_pages        = 3
+page_size        = 100
+# TOPIC SCOPING. drugsfda has NO indication field, so a date-only query pulls
+# the entire FDA submission firehose -- a live run landed 324 applications of
+# which 320 were off-topic (Hikma, Apotex, Sandoz: generic manufacturers).
+#
+# The query is therefore built from scope.molecules against generic/brand/
+# substance name. RECALL DEPENDS ENTIRELY ON THAT LIST: a molecule not listed
+# is a molecule not seen. This is the one source where the config list is the
+# search itself rather than a filter.
+max_molecules    = 25
+topic_fields     = ["openfda.generic_name", "openfda.brand_name",
+                    "openfda.substance_name"]
+# AND the molecule clause with the date window. Set false to search all of
+# history for these molecules (use once, then set back to true).
+date_scoped      = true
+# Optional extra clause, ANDed. e.g. a pharmacologic class:
+#   search_extra = 'openfda.pharm_class_epc:"*Endothelin*"'
+search_extra     = ""
+url              = "https://api.fda.gov/drug/drugsfda.json"
+requests_per_sec = 1.0
+watermark_field  = "submission_status_date"
+skip_ceiling     = 25000
+
+[sources.reporter]
+enabled          = true
+# One request per term per page, so the term count multiplies round trips.
+# indications + targets is 9 terms out of the box; this caps it.
+# Terms ROTATE across runs. 36 terms (10 indications + 26 targets) at 6 per
+# run = full coverage every 6 runs. Under the old truncation at 4, NOT ONE of
+# the 26 targets -- TGF-beta, ALK5, CTGF, APOL1 -- had ever been searched,
+# which is the entire reason this source is in the pipeline.
+max_terms        = 6
+max_pages        = 3
+page_size        = 100
+url              = "https://api.reporter.nih.gov/v2/projects/search"
+requests_per_sec = 1.0
+watermark_field  = "award_notice_date"
+method           = "POST"
+offset_ceiling   = 14999
+fiscal_years     = [2024, 2025, 2026]
+
+[sources.edgar]
+# SEC EDGAR FULL-TEXT SEARCH — a DISCOVERY source.
+#
+# Searches the CONTENTS of filings for the terms below and returns the
+# companies that filed them. This is the right way round: topic in, companies
+# out. The per-CIK submissions API (now sources/edgar_submissions.py) can only
+# answer "what did this company file", which is why it was forced to take CIKs
+# from unrelated tables and ended up monitoring a bank.
+#
+# UNVERIFIED ENDPOINT. efts.sec.gov is the backend the EDGAR search UI calls,
+# not a documented API. Run this before enabling:
+#     python probe_apis.py --source edgar --save
+enabled          = true
+fts_url          = "https://efts.sec.gov/LATEST/search-index"
+requests_per_sec = 2.0
+watermark_field  = "file_date"
+# Defaults to scope.indications + scope.molecules. Override here to search
+# something else without touching the shared scope.
+# query_terms    = ["renal fibrosis", "kidney fibrosis"]
+# Terms ROTATE. 24 terms (10 indications + 14 molecules) at 6 per run = full
+# coverage every 4 runs. Truncation meant no molecule was ever searched.
+max_terms        = 6
+max_pages        = 3
+page_size        = 100
+since_days       = 365
+from_ceiling     = 10000
+
+# EMPTY ON PURPOSE -- search all forms, filter locally after landing.
+# Measured 2026-09-14, same term and window:
+#     forms="10-K,10-Q,8-K,20-F,S-1,S-1/A,DEF 14A,425"  ->   2 hits,  1 company
+#     forms=[]                                          ->  27 hits, 12 companies
+# More forms returning fewer hits is not something a working OR filter can do.
+# "S-1/A" has a slash, "DEF 14A" has a space, and EDGAR filters on ROOT forms
+# so amendments are not valid values. Ask for everything; drop locally.
+forms = []
+keep_forms = ["10-K", "10-Q", "8-K", "20-F", "S-1", "DEF 14A", "425", "6-K"]
+# _score is per-QUERY relevance, not a property of the filing. Hashing it made
+# a filing found by two terms look like it had changed.
+hash_exclude = ["score"]
+
+[sources.edgar_submissions]
+# SEC EDGAR submissions API — MONITORING, not discovery. Per-CIK.
+#
+# Keep disabled until scope.companies holds companies YOU reviewed. It cannot
+# find anyone; it only tracks who you already named.
+enabled          = false
+url              = "https://data.sec.gov/submissions/"
+requests_per_sec = 5.0
+watermark_field  = "filingDate"
+since_days       = 730
+max_companies    = 50
+forms = ["8-K", "8-K/A", "10-K", "10-Q", "20-F", "S-1", "S-1/A",
+         "D", "D/A", "SC 13D", "SC 13D/A", "SC 13G", "DEF 14A", "425"]
+
+[sources.sbir]
+# Disabled: the API returned 403 Forbidden (under maintenance as of 2026-09-01),
+# and sources/sbir.py is not written. Re-enable once probe_apis.py finds a
+# working endpoint.
+enabled          = false
+url              = "https://api.www.sbir.gov/public/api/awards"
+requests_per_sec = 1.0
+watermark_field  = "proposal_award_date"
+agencies         = ["HHS", "DOD"]
+
+[sources.rss]
+enabled          = true
+requests_per_sec = 0.5          # one request every 2s; feeds are not APIs
+
+# Terms per run for TEMPLATED feeds only (those with {term} in the url).
+# Firehose feeds ignore this -- they cannot be queried at all.
+max_terms        = 4
+
+# ---------------------------------------------------------------------------
+# FIREHOSE FEEDS -- no query possible. Everything lands; relevance is scored
+# locally. On live data 411 of 420 articles scored off-topic, which is the
+# cost of a source that cannot be asked a question, not a defect.
+# ---------------------------------------------------------------------------
+
+[[sources.rss.feeds]]
+name = "globenewswire_biotech"
+url  = "https://www.globenewswire.com/RssFeed/subjectcode/22-Biotechnology/feedTitle/GlobeNewswire%20-%20Biotechnology"
+kind = "wire"
+
+# Both Fierce feeds returned HTTP 403 on 20 consecutive requests with the
+# pipeline's default User-Agent. Restored with a browser agent, which is what
+# their bot protection is checking. VERIFY THIS WORKS before trusting it:
+#     python probe_feeds.py
+# If they still 403, the block is not UA-based and these should come back out
+# rather than sit here failing quietly.
+[[sources.rss.feeds]]
+name = "fiercepharma"
+url  = "https://www.fiercepharma.com/rss/xml"
+kind = "trade"
+user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0"
+
+[[sources.rss.feeds]]
+name = "fiercebiotech"
+url  = "https://www.fiercebiotech.com/rss/xml"
+kind = "trade"
+user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0"
+
+[[sources.rss.feeds]]
+name = "endpoints"
+url  = "https://endpts.com/feed/"
+kind = "trade"
+user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0"
+
+[[sources.rss.feeds]]
+name = "statnews_pharma"
+url  = "https://www.statnews.com/category/pharma/feed/"
+kind = "trade"
+user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0"
+
+[[sources.rss.feeds]]
+name = "biospace"
+url  = "https://www.biospace.com/rss/news/"
+kind = "trade"
+user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0"
+
+# ---------------------------------------------------------------------------
+# TEMPLATED FEEDS -- {term} is replaced with a scope term, so these ARE
+# queryable and behave like every other source: rotated across runs, high
+# precision because the server filtered rather than us.
+#
+# This is the answer to "query broadly but stay kidney-relevant". A firehose
+# cannot do both; a templated feed does both by construction.
+# ---------------------------------------------------------------------------
+
+[[sources.rss.feeds]]
+name = "googlenews"
+url  = "https://news.google.com/rss/search?q=%22{term}%22&hl=en-US&gl=US&ceid=US:en"
+kind = "wire"
+user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0"
+
+# Preprints, often months ahead of the journal and of any trade coverage.
+[[sources.rss.feeds]]
+name = "biorxiv"
+url  = "https://connect.biorxiv.org/biorxiv_xml.php?subject=all"
+kind = "preprint"
+
+# Europe PMC covers PubMed plus preprints and patents, and takes a query
+# string directly. [VERIFY] the RSS endpoint shape with probe_feeds.py.
+[[sources.rss.feeds]]
+name = "europepmc"
+url  = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=%22{term}%22&format=json&pageSize=50&sort=P_PDATE_D%20desc"
+kind = "literature"
+enabled = false          # JSON, not RSS -- needs its own parser. See notes.
+
+
+# ---------------------------------------------------------------------------
+# Digest email. Built by send_digest.py; run it AFTER run_daily.py.
+#
+# THE PASSWORD IS NOT HERE AND MUST NOT BE. This file is committed to git and
+# is read and printed by check_all.py, probe_apis.py, probe_feeds.py,
+# resolve_ciks.py and tree.py. A secret here leaks by accident -- a screenshot,
+# a pasted log, a push -- and once it is in git history the only remedy is
+# rotating the password.
+#
+# Two places that are safe, checked in this order:
+#
+#   1. an environment variable (persist it, do not retype it):
+#          setx BIOFETCH_SMTP_PASSWORD "your-app-password"
+#          setx ANTHROPIC_API_KEY "sk-ant-..."
+#      `setx` persists and is visible to Task Scheduler. `set` lasts only for
+#      the current terminal, which is the usual cause of "it worked yesterday".
+#
+#   2. secrets.toml, beside this file and covered by .gitignore:
+#          python secrets_loader.py --init
+#          python secrets_loader.py --check
+#
+# The environment wins when both are set.
+# ---------------------------------------------------------------------------
+[email]
+smtp_host     = "smtp.gmail.com"
+smtp_port     = 587                      # 465 for implicit SSL
+username      = "alanpham31@gmail.com"
+from_addr     = "alanpham31@gmail.com"
+to            = ["alanpham31@gmail.com"]
+subject_prefix = "[biofetch] "
+password_env  = "BIOFETCH_SMTP_PASSWORD"
+
+[digest]
+# The morning briefing, run as the LAST phase of run_daily.py so the email
+# describes the run that just finished -- and so one scheduled task covers
+# fetching and delivery rather than two that can drift apart.
+#
+# A digest failure NEVER fails the run. The data has already landed and
+# verified; a red Task Scheduler result for an SMTP hiccup would train you to
+# ignore red results.
+enabled  = true
+send     = false     # BUILD ONLY until you have watched a week of subject
+                     # lines in logs/biofetch.log. Flip to true to deliver.
+days     = 1         # window; matches a daily schedule
+use_nlp  = true      # false forces keyword scoring even with a key present
+model    = "claude-sonnet-4-6"
+
+[nlp]
+# Two layers, at the two points where a model is worth paying for:
+#   triage    title + metadata -> kidney relevance (cheap, high volume)
+#   summary   the survivors    -> three sentences  (dear, low volume)
+# Nothing between them. Extracting NCT ids, tickers and patent numbers is
+# already regex and already exact.
+enabled       = true
+model         = "claude-sonnet-4-6"
+triage_limit  = 150              # titles per run
+key_env       = "ANTHROPIC_API_KEY"

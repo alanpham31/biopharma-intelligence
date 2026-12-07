@@ -1,0 +1,80 @@
+# biofetch runtime dependencies
+#
+#   pip install -r requirements.txt
+#
+# The scheduled pipeline is deliberately standard-library only. run_daily.py,
+# context.py, and the source modules use sqlite3, urllib, hashlib, logging,
+# pathlib, argparse, xml.etree and tomllib -- all shipped with Python. Fewer
+# moving parts in something that runs unattended at 6am with nobody watching.
+#
+# So on Python 3.11+ this file installs nothing at all. That is correct, not an
+# oversight.
+
+# ---------------------------------------------------------------------------
+# Required only on Python < 3.11
+# ---------------------------------------------------------------------------
+# tomllib entered the standard library in 3.11. tomli IS the same library --
+# it was adopted upstream unchanged -- so this is a true backport, not a
+# substitute. The environment marker means pip installs it on 3.10 and skips it
+# on 3.11+, so one requirements file works across both.
+#
+# If you are on 3.10, also apply the guarded import in run_daily.py:
+#     try:
+#         import tomllib
+#     except ModuleNotFoundError:
+#         import tomli as tomllib
+tomli>=2.0.1; python_version < "3.11"
+
+
+# ---------------------------------------------------------------------------
+# Required on Windows
+# ---------------------------------------------------------------------------
+# zoneinfo is standard library, but it reads the OPERATING SYSTEM's timezone
+# database -- and Windows does not ship one. Without tzdata,
+# ZoneInfo("America/New_York") raises ZoneInfoNotFoundError.
+#
+# This matters because Fierce Pharma stamps articles "Sep 1, 2026 10:17am" with
+# no timezone, and we resolve that as US Eastern (see the `assumption` table,
+# key fierce.naive_timestamp_timezone). dates.py falls back to a fixed -04:00
+# offset and logs a warning if tzdata is missing, but that fallback is one hour
+# wrong between November and March.
+tzdata>=2024.1; sys_platform == "win32"
+
+
+# ---------------------------------------------------------------------------
+# Optional: ad-hoc analysis against the database this pipeline fills
+# ---------------------------------------------------------------------------
+# Not needed to run the nightly job. Install these if you want to query
+# bio.db from a REPL or notebook, or to run explore_step_by_step.ipynb.
+# Uncomment as needed.
+#
+# pandas>=2.0
+# sqlalchemy>=2.0
+# notebook>=7.0
+
+
+# ---------------------------------------------------------------------------
+# Optional: PostgreSQL instead of SQLite
+# ---------------------------------------------------------------------------
+# Only if you move off SQLite. Nothing in the pipeline requires it -- SQLite is
+# adequate for one nightly writer plus interactive queries.
+#
+# psycopg2-binary>=2.9
+
+
+# ---------------------------------------------------------------------------
+# Notes
+# ---------------------------------------------------------------------------
+# Version pinning: the >= floors above are intentionally loose because there is
+# almost nothing here to break. If you later add real dependencies and want
+# reproducible builds, generate a lock file from a working environment:
+#     pip freeze > requirements.lock.txt
+# and install from that on the machine running the schedule.
+#
+# The venv is worth creating even with zero dependencies, because it pins WHICH
+# interpreter the scheduled task uses. Bare `python` resolves through PATH, and
+# PATH differs between your interactive session and a task running under stored
+# credentials -- an annoying failure to diagnose after the fact.
+#     py -3.13 -m venv .venv
+#     .venv\Scripts\activate
+#     pip install -r requirements.txt
